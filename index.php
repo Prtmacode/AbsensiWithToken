@@ -87,6 +87,10 @@ if ($result && $result->num_rows > 0) {
         $token_exp_str = $row['valid_until'];
     }
 }
+
+// teks & class untuk badge di header (saat pertama kali halaman dibuka)
+$statusChipClass = $token_active ? 'status-active' : 'status-inactive';
+$statusChipText  = $token_active ? 'Sesi absensi sedang dibuka' : 'Belum ada sesi absensi';
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -114,9 +118,9 @@ if ($result && $result->num_rows > 0) {
                 Masukkan NIM, Nama, dan Token absensi yang dibagikan oleh pengajar.
             </p>
         </div>
-        <div class="status-chip <?= $token_active ? 'status-active' : 'status-inactive' ?>">
+        <div class="status-chip <?= $statusChipClass ?>" id="status-chip">
             <span class="dot"></span>
-            <?= $token_active ? 'Sesi absensi sedang dibuka' : 'Belum ada sesi absensi' ?>
+            <span id="status-text"><?= $statusChipText ?></span>
         </div>
     </div>
 
@@ -147,27 +151,33 @@ if ($result && $result->num_rows > 0) {
 
     <!-- INFORMASI TOKEN (TANPA MENAMPILKAN KODE TOKEN) -->
     <div class="card info-card">
-        <h3>Informasi Sesi Absensi</h3>
-        <?php if ($token_active): ?>
-            <p><strong>Status:</strong> Token aktif</p>
-            <p><strong>Berlaku sampai:</strong> <?= htmlspecialchars($token_exp_str) ?></p>
-            <p><strong>Sisa waktu:</strong> <span id="countdown">menghitung...</span></p>
-            <?php if (!empty($current_token['kelas'])): ?>
-                <p><strong>Kelas:</strong> <?= htmlspecialchars($current_token['kelas']) ?></p>
-            <?php endif; ?>
-            <?php if (!empty($current_token['description'])): ?>
-                <p><strong>Keterangan pertemuan:</strong> <?= htmlspecialchars($current_token['description']) ?></p>
-            <?php endif; ?>
-            <p class="note-small">
-                Token tidak ditampilkan di halaman ini. Silakan lihat token yang dibagikan di kelas / grup oleh pengajar.
-            </p>
-        <?php else: ?>
-            <p>Saat ini belum ada token absensi yang aktif.</p>
-            <p class="note-small">
-                Tunggu pengajar membuka sesi absensi dan membagikan token.
-            </p>
+    <h3>Informasi Sesi Absensi</h3>
+
+    <!-- BLOK INFORMASI SAAT TOKEN MASIH AKTIF -->
+    <div id="info-active" style="<?= $token_active ? '' : 'display:none;' ?>">
+        <p><strong>Status:</strong> Token aktif</p>
+        <p><strong>Berlaku sampai:</strong> <?= htmlspecialchars($token_exp_str) ?></p>
+        <p><strong>Sisa waktu:</strong> <span id="countdown">menghitung...</span></p>
+        <?php if (!empty($current_token['kelas'])): ?>
+            <p><strong>Kelas:</strong> <?= htmlspecialchars($current_token['kelas']) ?></p>
         <?php endif; ?>
+        <?php if (!empty($current_token['description'])): ?>
+            <p><strong>Keterangan pertemuan:</strong> <?= htmlspecialchars($current_token['description']) ?></p>
+        <?php endif; ?>
+        <p class="note-small">
+            Token tidak ditampilkan di halaman ini. Silakan lihat token yang dibagikan di kelas / grup oleh pengajar.
+        </p>
     </div>
+
+    <!-- BLOK INFORMASI SAAT TIDAK ADA TOKEN AKTIF -->
+    <div id="info-inactive" style="<?= $token_active ? 'display:none;' : '' ?>">
+        <p>Saat ini belum ada token absensi yang aktif.</p>
+        <p class="note-small">
+            Tunggu pengajar membuka sesi absensi dan membagikan token.
+        </p>
+    </div>
+</div>
+
 
     <!-- LANGKAH-LANGKAH SINGKAT -->
     <div class="card steps-card">
@@ -182,5 +192,64 @@ if ($result && $result->num_rows > 0) {
 
     <a href="admin.php" class="link-back">Login Admin (Generate Token)</a>
 </div>
+
+<!-- SCRIPT KECIL UNTUK MENGGANTI BADGE SAAT TOKEN KADALUARSA TANPA RELOAD -->
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    if (!tokenExpireTime) return;
+
+    const chip = document.getElementById('status-chip');
+    const text = document.getElementById('status-text');
+    if (!chip || !text) return;
+
+    const expireDate = new Date(tokenExpireTime.replace(' ', 'T'));
+
+    function updateStatusChip() {
+        const now = new Date();
+        const diff = expireDate - now;
+
+        if (diff <= 0) {
+            // jika sudah lewat waktu, ubah tulisan & warna
+            text.textContent = 'Belum ada sesi absensi';
+            chip.classList.remove('status-active');
+            chip.classList.add('status-inactive');
+            return; // berhenti loop
+        }
+        setTimeout(updateStatusChip, 1000);
+    }
+
+    updateStatusChip();
+});
+
+</script>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    if (!tokenExpireTime) return; // kalau tidak ada token, tidak perlu apa-apa
+
+    const infoActive   = document.getElementById('info-active');
+    const infoInactive = document.getElementById('info-inactive');
+    if (!infoActive || !infoInactive) return;
+
+    const expireDate = new Date(tokenExpireTime.replace(' ', 'T'));
+
+    function switchToInactive() {
+        infoActive.style.display   = 'none';
+        infoInactive.style.display = 'block';
+    }
+
+    const now = new Date();
+    // +40 detik setelah waktu kadaluarsa
+    let msUntilSwitch = (expireDate - now) + 40 * 1000;
+
+    if (msUntilSwitch <= 0) {
+        // kalau sudah lewat 40 detik dari kadaluarsa, langsung ganti
+        switchToInactive();
+    } else {
+        setTimeout(switchToInactive, msUntilSwitch);
+    }
+});
+</script>
+
 </body>
 </html>

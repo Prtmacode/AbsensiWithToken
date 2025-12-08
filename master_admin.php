@@ -17,9 +17,9 @@ $message_type = "info";
 if (isset($_POST['add_user'])) {
     $username = trim($_POST['username']);
     $password = trim($_POST['password']);
-    $nama = trim($_POST['nama']);
-    $role = trim($_POST['role']);
-    $kelas = ($role === 'dosen') ? trim($_POST['kelas']) : NULL;
+    $nama     = trim($_POST['nama']);
+    $role     = trim($_POST['role']);
+    $kelas    = ($role === 'dosen') ? trim($_POST['kelas']) : NULL;
 
     if ($username !== '' && $password !== '' && $nama !== '') {
         $stmt = $conn->prepare("
@@ -85,15 +85,51 @@ if (isset($_GET['hapus_kelas'])) {
 /* ==========================================================
    AMBIL DATA UNTUK DITAMPILKAN
 ========================================================== */
-$users = $conn->query("SELECT * FROM dosen_users ORDER BY role DESC");
-$kelas = $conn->query("SELECT * FROM kelas ORDER BY nama_kelas ASC");
-$absensi = $conn->query("SELECT * FROM absensi ORDER BY tanggal DESC, waktu_absen DESC");
+
+// untuk statistik / dashboard
+$totalUser   = $conn->query("SELECT COUNT(*) AS jml FROM dosen_users")->fetch_assoc()['jml'];
+$totalKelas  = $conn->query("SELECT COUNT(*) AS jml FROM kelas")->fetch_assoc()['jml'];
+$totalAbsensi= $conn->query("SELECT COUNT(*) AS jml FROM absensi")->fetch_assoc()['jml'];
+$totalToken  = $conn->query("SELECT COUNT(*) AS jml FROM tokens")->fetch_assoc()['jml'];
+
+// untuk form tambah user
+$kelas_for_user   = $conn->query("SELECT * FROM kelas ORDER BY nama_kelas ASC");
+
+// untuk tabel manajemen kelas
+$kelas_for_table  = $conn->query("SELECT * FROM kelas ORDER BY nama_kelas ASC");
+
+// ------- FILTER UNTUK HISTORY ABSENSI -------
+$filter_kelas = isset($_GET['filter_kelas']) ? trim($_GET['filter_kelas']) : '';
+$filter_dosen = isset($_GET['filter_dosen']) ? (int)$_GET['filter_dosen'] : 0;
+
+// bangun query history absensi secara dinamis
+$sqlAbsensi  = "SELECT a.* FROM absensi a";
+$where       = " WHERE 1=1 ";
+
+// jika filter per dosen diisi, join dengan dosen_users berdasarkan kelas yang diampu
+if ($filter_dosen > 0) {
+    $sqlAbsensi .= " 
+        JOIN dosen_users d 
+          ON a.kelas = d.kelas";
+    $where .= " AND d.id = " . $filter_dosen;
+}
+
+// filter per kelas (kalau dipilih)
+if ($filter_kelas !== '') {
+    $kelasSafe = $conn->real_escape_string($filter_kelas);
+    $where    .= " AND a.kelas = '" . $kelasSafe . "'";
+}
+
+$sqlAbsensi .= $where . " 
+               ORDER BY a.tanggal DESC, a.waktu_absen DESC";
+
+$absensi = $conn->query($sqlAbsensi);
 ?>
 <!DOCTYPE html>
 <html>
 <head>
-<title>Master Admin</title>
-<link rel="stylesheet" href="style.css">
+    <title>Master Admin</title>
+    <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="container">
@@ -105,34 +141,26 @@ $absensi = $conn->query("SELECT * FROM absensi ORDER BY tanggal DESC, waktu_abse
     <h2>Master Admin Panel</h2>
 
     <?php if ($message): ?>
-    <div class="alert alert-<?= $message_type ?>"><?= $message ?></div>
+        <div class="alert alert-<?= $message_type ?>"><?= $message ?></div>
     <?php endif; ?>
 
     <!-- ===================== DASHBOARD ===================== -->
     <div class="admin-grid">
         <div class="card">
             <h3>Total User Dosen</h3>
-            <p class="big-number">
-                <?= $conn->query("SELECT COUNT(*) AS jml FROM dosen_users")->fetch_assoc()['jml'] ?>
-            </p>
+            <p class="big-number"><?= $totalUser ?></p>
         </div>
         <div class="card">
             <h3>Total Kelas</h3>
-            <p class="big-number">
-                <?= $conn->query("SELECT COUNT(*) AS jml FROM kelas")->fetch_assoc()['jml'] ?>
-            </p>
+            <p class="big-number"><?= $totalKelas ?></p>
         </div>
         <div class="card">
             <h3>Total Absensi</h3>
-            <p class="big-number">
-                <?= $conn->query("SELECT COUNT(*) AS jml FROM absensi")->fetch_assoc()['jml'] ?>
-            </p>
+            <p class="big-number"><?= $totalAbsensi ?></p>
         </div>
         <div class="card">
             <h3>Total Token Dibuat</h3>
-            <p class="big-number">
-                <?= $conn->query("SELECT COUNT(*) AS jml FROM tokens")->fetch_assoc()['jml'] ?>
-            </p>
+            <p class="big-number"><?= $totalToken ?></p>
         </div>
     </div>
 
@@ -160,8 +188,10 @@ $absensi = $conn->query("SELECT * FROM absensi ORDER BY tanggal DESC, waktu_abse
                 <label>Kelas</label>
                 <select name="kelas">
                     <option value="">-- Pilih Kelas --</option>
-                    <?php while ($k = $kelas->fetch_assoc()): ?>
-                        <option value="<?= $k['nama_kelas'] ?>"><?= $k['nama_kelas'] ?></option>
+                    <?php while ($k = $kelas_for_user->fetch_assoc()): ?>
+                        <option value="<?= htmlspecialchars($k['nama_kelas']) ?>">
+                            <?= htmlspecialchars($k['nama_kelas']) ?>
+                        </option>
                     <?php endwhile; ?>
                 </select>
             </div>
@@ -177,30 +207,30 @@ $absensi = $conn->query("SELECT * FROM absensi ORDER BY tanggal DESC, waktu_abse
         <h3>Daftar User Dosen</h3>
         <table class="table">
             <thead>
-                <tr>
-                    <th>Username</th>
-                    <th>Nama</th>
-                    <th>Role</th>
-                    <th>Kelas</th>
-                    <th>Aksi</th>
-                </tr>
+            <tr>
+                <th>Username</th>
+                <th>Nama</th>
+                <th>Role</th>
+                <th>Kelas</th>
+                <th>Aksi</th>
+            </tr>
             </thead>
             <tbody>
-            <?php 
+            <?php
             $users = $conn->query("SELECT * FROM dosen_users ORDER BY role DESC");
             while ($u = $users->fetch_assoc()): ?>
                 <tr>
-                    <td><?= $u['username'] ?></td>
-                    <td><?= $u['nama_lengkap'] ?></td>
-                    <td><?= $u['role'] ?></td>
-                    <td><?= $u['kelas'] ?></td>
+                    <td><?= htmlspecialchars($u['username']) ?></td>
+                    <td><?= htmlspecialchars($u['nama_lengkap']) ?></td>
+                    <td><?= htmlspecialchars($u['role']) ?></td>
+                    <td><?= htmlspecialchars($u['kelas']) ?></td>
                     <td>
                         <a href="edit_user.php?id=<?= $u['id'] ?>" class="btn btn-small">Edit</a>
 
                         <?php if ($u['username'] !== 'master'): ?>
-                        <a href="master_admin.php?hapus_user=<?= $u['id'] ?>"
-                           onclick="return confirm('Hapus user ini?')"
-                           class="btn btn-danger btn-small">Hapus</a>
+                            <a href="master_admin.php?hapus_user=<?= $u['id'] ?>"
+                               onclick="return confirm('Hapus user ini?')"
+                               class="btn btn-danger btn-small">Hapus</a>
                         <?php endif; ?>
                     </td>
                 </tr>
@@ -223,17 +253,15 @@ $absensi = $conn->query("SELECT * FROM absensi ORDER BY tanggal DESC, waktu_abse
 
         <table class="table">
             <thead>
-                <tr>
-                    <th>Nama Kelas</th>
-                    <th>Aksi</th>
-                </tr>
+            <tr>
+                <th>Nama Kelas</th>
+                <th>Aksi</th>
+            </tr>
             </thead>
             <tbody>
-            <?php
-            $kelas = $conn->query("SELECT * FROM kelas ORDER BY nama_kelas ASC");
-            while ($k = $kelas->fetch_assoc()): ?>
+            <?php while ($k = $kelas_for_table->fetch_assoc()): ?>
                 <tr>
-                    <td><?= $k['nama_kelas'] ?></td>
+                    <td><?= htmlspecialchars($k['nama_kelas']) ?></td>
                     <td>
                         <a href="master_admin.php?hapus_kelas=<?= $k['id'] ?>"
                            onclick="return confirm('Yakin ingin menghapus kelas?')"
@@ -247,30 +275,92 @@ $absensi = $conn->query("SELECT * FROM absensi ORDER BY tanggal DESC, waktu_abse
 
     <!-- ===================== DATA ABSENSI ===================== -->
     <div class="card">
-        <h3>History Absensi Semua Kelas</h3>
+        <h3>History Absensi Mahasiswa</h3>
+
+        <!-- FORM FILTER PER KELAS / PER DOSEN -->
+        <form method="get" style="margin-bottom:10px;">
+            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;">
+
+                <!-- Filter Kelas -->
+                <div style="flex:1; min-width:200px;">
+                    <label>Filter Kelas</label>
+                    <select name="filter_kelas" class="form-control">
+                        <option value="">Semua Kelas</option>
+                        <?php
+                        $kelasOpt = $conn->query("SELECT nama_kelas FROM kelas ORDER BY nama_kelas ASC");
+                        while ($rowK = $kelasOpt->fetch_assoc()):
+                            $nk = $rowK['nama_kelas'];
+                            $selected = ($filter_kelas === $nk) ? 'selected' : '';
+                            ?>
+                            <option value="<?= htmlspecialchars($nk) ?>" <?= $selected ?>>
+                                <?= htmlspecialchars($nk) ?>
+                            </option>
+                        <?php endwhile; ?>
+                    </select>
+                </div>
+
+                <!-- Filter Dosen -->
+                <div style="flex:1; min-width:200px;">
+                    <label>Filter Dosen (kelas yang diampu)</label>
+                    <select name="filter_dosen" class="form-control">
+                        <option value="">Semua Dosen</option>
+                        <?php
+                        $dosenOpt = $conn->query("
+                            SELECT id, nama_lengkap 
+                            FROM dosen_users 
+                            WHERE role='dosen' 
+                            ORDER BY nama_lengkap ASC
+                        ");
+                        while ($rowD = $dosenOpt->fetch_assoc()):
+                            $selected = ($filter_dosen == $rowD['id']) ? 'selected' : '';
+                            ?>
+                            <option value="<?= $rowD['id'] ?>" <?= $selected ?>>
+                                <?= htmlspecialchars($rowD['nama_lengkap']) ?>
+                            </option>
+                        <?php endwhile; ?>
+                    </select>
+                </div>
+
+                <!-- Tombol -->
+                <div style="min-width:120px;">
+                    <button type="submit" class="btn btn-primary btn-full" style="margin-bottom:5px;">
+                        Tampilkan
+                    </button>
+                    <a href="master_admin.php" class="btn btn-secondary btn-full">
+                        Reset
+                    </a>
+                </div>
+            </div>
+        </form>
 
         <table class="table">
             <thead>
-                <tr>
-                    <th>Tanggal</th>
-                    <th>Waktu</th>
-                    <th>NIM</th>
-                    <th>Nama</th>
-                    <th>Kelas</th>
-                    <th>Token</th>
-                </tr>
+            <tr>
+                <th>Tanggal</th>
+                <th>Waktu</th>
+                <th>NIM</th>
+                <th>Nama</th>
+                <th>Kelas</th>
+                <th>Token</th>
+            </tr>
             </thead>
             <tbody>
-            <?php while ($a = $absensi->fetch_assoc()): ?>
+            <?php if ($absensi && $absensi->num_rows > 0): ?>
+                <?php while ($a = $absensi->fetch_assoc()): ?>
+                    <tr>
+                        <td><?= htmlspecialchars($a['tanggal']) ?></td>
+                        <td><?= htmlspecialchars($a['waktu_absen']) ?></td>
+                        <td><?= htmlspecialchars($a['nim']) ?></td>
+                        <td><?= htmlspecialchars($a['nama']) ?></td>
+                        <td><?= htmlspecialchars($a['kelas']) ?></td>
+                        <td><?= htmlspecialchars($a['token_code']) ?></td>
+                    </tr>
+                <?php endwhile; ?>
+            <?php else: ?>
                 <tr>
-                    <td><?= $a['tanggal'] ?></td>
-                    <td><?= $a['waktu_absen'] ?></td>
-                    <td><?= $a['nim'] ?></td>
-                    <td><?= $a['nama'] ?></td>
-                    <td><?= $a['kelas'] ?></td>
-                    <td><?= $a['token_code'] ?></td>
+                    <td colspan="6" style="text-align:center;">Belum ada data absensi.</td>
                 </tr>
-            <?php endwhile; ?>
+            <?php endif; ?>
             </tbody>
         </table>
     </div>

@@ -71,9 +71,8 @@ if (isset($_POST['generate_token'])) {
         $message_type = "error";
     } else {
 
-        // nonaktifkan token lama jika dicentang
+        // nonaktifkan token lama jika dicentang (hanya milik user ini)
         if (!empty($_POST['nonaktif_lama'])) {
-            // hanya token milik user ini yang dinonaktifkan
             $stmtNon = $conn->prepare("UPDATE tokens SET is_active = 0 WHERE created_by = ?");
             $stmtNon->bind_param("s", $current_username);
             $stmtNon->execute();
@@ -130,21 +129,48 @@ if (!empty($current_username)) {
     $stmtAktif->close();
 }
 
-// statistik absensi hari ini (masih global; bisa difilter per kelas kalau mau)
+// statistik absensi hari ini **KHUSUS token yang dibuat oleh dosen ini**
 $today = date('Y-m-d');
 $total_hari_ini = 0;
-$resStat = $conn->query("SELECT COUNT(*) AS jml FROM absensi WHERE tanggal = '$today'");
-if ($resStat && $row = $resStat->fetch_assoc()) {
-    $total_hari_ini = (int)$row['jml'];
+
+if (!empty($current_username)) {
+    $stmtStat = $conn->prepare("
+        SELECT COUNT(*) AS jml
+        FROM absensi a
+        JOIN tokens t ON a.token_code = t.token_code
+        WHERE a.tanggal = ?
+          AND t.created_by = ?
+    ");
+    $stmtStat->bind_param("ss", $today, $current_username);
+    $stmtStat->execute();
+    $resStat = $stmtStat->get_result();
+    if ($resStat && $row = $resStat->fetch_assoc()) {
+        $total_hari_ini = (int)$row['jml'];
+    }
+    $stmtStat->close();
 }
 
-// daftar absensi hari ini (maks 20)
+// daftar absensi hari ini (maks 20) **juga difilter token oleh dosen ini**
 $absensi_hari_ini = [];
-$resAbs = $conn->query("SELECT * FROM absensi WHERE tanggal = '$today' ORDER BY waktu_absen ASC LIMIT 20");
-if ($resAbs && $resAbs->num_rows > 0) {
-    while ($r = $resAbs->fetch_assoc()) {
-        $absensi_hari_ini[] = $r;
+if (!empty($current_username)) {
+    $stmtAbs = $conn->prepare("
+        SELECT a.*
+        FROM absensi a
+        JOIN tokens t ON a.token_code = t.token_code
+        WHERE a.tanggal = ?
+          AND t.created_by = ?
+        ORDER BY a.waktu_absen ASC
+        LIMIT 20
+    ");
+    $stmtAbs->bind_param("ss", $today, $current_username);
+    $stmtAbs->execute();
+    $resAbs = $stmtAbs->get_result();
+    if ($resAbs && $resAbs->num_rows > 0) {
+        while ($r = $resAbs->fetch_assoc()) {
+            $absensi_hari_ini[] = $r;
+        }
     }
+    $stmtAbs->close();
 }
 ?>
 <!DOCTYPE html>
@@ -231,10 +257,11 @@ if ($resAbs && $resAbs->num_rows > 0) {
         <div class="card">
             <h3>Statistik Absensi Hari Ini</h3>
             <p><strong>Tanggal:</strong> <?= htmlspecialchars($today) ?></p>
-            <p><strong>Total Hadir:</strong> <span class="big-number"><?= $total_hari_ini; ?></span> orang</p>
+            <p><strong>Total Hadir (token yang Anda buat):</strong> 
+                <span class="big-number"><?= $total_hari_ini; ?></span> orang
+            </p>
             <p style="font-size:0.85rem;color:#6b7280;">
-                Daftar lengkap bisa dibuat di halaman laporan terpisah
-                (misal export ke Excel / PDF).
+                Hanya menghitung absensi yang menggunakan token yang dibuat oleh akun Anda.
             </p>
         </div>
     </div>
@@ -313,7 +340,7 @@ if ($resAbs && $resAbs->num_rows > 0) {
         <p class="note-small">Penghapusan kelas tidak menghapus data absensi atau token yang sudah ada.</p>
     </div>
 
-    <!-- RIWAYAT TOKEN (HANYA MILIK USER INI) -->
+            <!-- RIWAYAT TOKEN (HANYA MILIK USER INI) -->
     <div class="card">
         <h3>Riwayat Token Terakhir</h3>
         <table class="table">
@@ -329,8 +356,15 @@ if ($resAbs && $resAbs->num_rows > 0) {
             </thead>
             <tbody>
             <?php
+            // HANYA AMBIL TOKEN YANG DIBUAT OLEH USER YANG SEDANG LOGIN
             if (!empty($current_username)) {
-                $stmtHist = $conn->prepare("SELECT * FROM tokens WHERE created_by = ? ORDER BY id DESC LIMIT 20");
+                $stmtHist = $conn->prepare("
+                    SELECT token_code, kelas, description, valid_until, is_active, created_at
+                    FROM tokens
+                    WHERE created_by = ?
+                    ORDER BY id DESC
+                    LIMIT 100
+                ");
                 $stmtHist->bind_param("s", $current_username);
                 $stmtHist->execute();
                 $res = $stmtHist->get_result();
@@ -357,14 +391,30 @@ if ($resAbs && $resAbs->num_rows > 0) {
             else:
             ?>
                 <tr><td colspan="6">Belum ada data token yang Anda buat.</td></tr>
-            <?php endif; 
+            <?php
+            endif;
             if (isset($stmtHist)) $stmtHist->close();
             ?>
             </tbody>
         </table>
+
+        <!-- TOMBOL EXPORT RIWAYAT TOKEN -->
+        <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
+            <form method="post" action="export_token_excel.php">
+                <button type="submit" class="btn btn-primary">Export Excel</button>
+            </form>
+            <form method="post" action="export_token_pdf.php">
+                <button type="submit" class="btn btn-danger">Export PDF</button>
+            </form>
+        </div>
+        <p class="note-small" style="margin-top:6px;">
+            Export hanya berisi token yang dibuat oleh akun Anda.
+        </p>
     </div>
 
-    <!-- EXPORT LAPORAN ABSENSI (MASIH GLOBAL) -->
+
+
+    <!-- EXPORT LAPORAN ABSENSI (MASIH GLOBAL; BISA KAMU FILTER NANTI) -->
     <div class="card">
         <h3>Export Laporan Absensi</h3>
         <form method="get" class="form-inline">
@@ -395,9 +445,12 @@ if ($resAbs && $resAbs->num_rows > 0) {
         </p>
     </div>
 
-    <!-- ABSENSI HARI INI -->
+    <!-- ABSENSI HARI INI (HANYA TOKEN YANG ANDA BUAT) -->
     <div class="card">
         <h3>Daftar Absensi Hari Ini (maks 20 data pertama)</h3>
+        <p class="note-small">
+            Data di bawah hanya menampilkan mahasiswa yang hadir menggunakan token yang Anda buat hari ini.
+        </p>
         <?php if (count($absensi_hari_ini) > 0): ?>
             <table class="table">
                 <thead>
@@ -422,7 +475,7 @@ if ($resAbs && $resAbs->num_rows > 0) {
                 </tbody>
             </table>
         <?php else: ?>
-            <p>Belum ada absensi hari ini.</p>
+            <p>Belum ada absensi hari ini untuk token yang Anda buat.</p>
         <?php endif; ?>
     </div>
 
